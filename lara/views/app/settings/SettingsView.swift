@@ -320,7 +320,7 @@ struct SettingsView: View {
                             nukeAllData()
                         }
                     } message: {
-                        Text("This will delete all data lara has stored: kernelcache, offset profiles, icon themes, recipes, logs, preferences, and cached data. The app will behave as if freshly installed. This cannot be undone.")
+                        Text("This will delete ALL data lara has stored — sandbox AND system paths: crash logs, system caches, feature flags, managed preferences, diagnostics, icon themes, offset profiles, and more. This can free tens of GB. Cannot be undone.")
                     }
                     if let nukeStatus {
                         Text(nukeStatus)
@@ -455,9 +455,9 @@ struct SettingsView: View {
             let tmp = NSTemporaryDirectory()
             nuke(tmp, label: "tmp")
 
-            // 5. System path: lara icon theme storage (requires sbx escape)
-            nuke("/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes (system)")
-            nuke("/private/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes (system)")
+            // 5. System path: lara icon theme storage
+            nuke("/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes")
+            nuke("/private/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes")
 
             // 6. Offset profiles cache
             if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
@@ -465,12 +465,63 @@ struct SettingsView: View {
                 nuke(profilesCache, label: "Offset profiles")
             }
 
-            // 7. UserDefaults — wipe all keys for this app
+            // 7. UserDefaults
             if let bundleID = Bundle.main.bundleIdentifier {
                 UserDefaults.standard.removePersistentDomain(forName: bundleID)
                 UserDefaults.standard.synchronize()
                 freedDesc.append("Preferences")
             }
+
+            // ── System paths (requires sandbox escape / kRW) ──
+
+            // 8. Crash reporter logs (can be huge)
+            nuke("/private/var/mobile/Library/Logs/CrashReporter", label: "CrashReporter (mobile)")
+            nuke("/private/var/logs/CrashReporter", label: "CrashReporter (system)")
+            nuke("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/Library/Logs/CrashReporter", label: "CrashReporter (osanalytics)")
+
+            // 9. System log caches
+            nuke("/private/var/mobile/Library/Logs", label: "Mobile Logs")
+            nuke("/private/var/logs", label: "System Logs")
+
+            // 10. Mobile Caches (passcode styles, etc.)
+            nuke("/private/var/mobile/Library/Caches", label: "Mobile Caches")
+
+            // 11. Feature flags written by lara
+            nuke("/private/var/preferences/FeatureFlags/Domain", label: "Feature Flags")
+
+            // 12. Managed Preferences written by lara
+            let managedPrefs = "/var/Managed Preferences/mobile"
+            for name in ["com.apple.springboard.plist", ".GlobalPreferences.plist",
+                         "com.apple.sharingd.plist", "com.apple.backboardd.plist",
+                         "com.apple.CoreMotion.plist", "com.apple.Pasteboard.plist",
+                         "com.apple.mobilenotes.plist", "com.apple.UIKit.plist",
+                         "com.apple.AppStore.plist"] {
+                let p = managedPrefs + "/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+            freedDesc.append("Managed Prefs")
+
+            // 13. Lara-specific system breadcrumbs
+            nuke("/private/var/mobile/Library/Preferences/lara-sbx-access.txt", label: "sbx marker")
+            nuke("/var/mobile/.rooootwashere", label: "root marker")
+
+            // 14. MobileGestalt backup
+            let mgBackup = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist.bak"
+            if fm.fileExists(atPath: mgBackup) {
+                do { try fm.removeItem(atPath: mgBackup); deleted += 1; freedDesc.append("MG backup") } catch { failed += 1 }
+            }
+
+            // 15. Screen Time backup
+            nuke("/var/mobile/Library/Preferences/com.apple.ScreenTimeAgent.plist.bak", label: "ScreenTime backup")
+
+            // 16. Cyanide socket
+            nuke("/private/var/mobile/Library/Caches/com.zeroxjf.cyanide.vphone-springboard.sock", label: "Cyanide socket")
+
+            // 17. OS analytics & diagnostics
+            nuke("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/Library/Logs", label: "OS Analytics")
+            nuke("/private/var/mobile/Library/Logs/DiagnosticReports", label: "Diagnostic Reports")
 
             DispatchQueue.main.async {
                 mgr.hasOffsets = false
