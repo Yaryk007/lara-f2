@@ -47,8 +47,8 @@ struct SettingsView: View {
 
     @State private var purgeStep: Int = 0
     @State private var purgeRunning: Bool = false
-    @State private var purgeStatus: String?
-    @State private var purgeTimer: Timer?
+    @State private var purgeStatus: String? = nil
+    @State private var purgeTimer: Timer? = nil
     @State private var purgeCountdown: Int = 0
     
     @AppStorage("logsdisplaymode") private var selectedlogdisplaymode: logsdisplaymode = .toolbar
@@ -308,31 +308,72 @@ struct SettingsView: View {
                 }
                 #endif
 
-                Section(header: HeaderLabel(text: "Purge System Data", icon: "flame"), footer: Text("Automatically triggers iOS maintenanced to purge System Data caches. Sets the date forward temporarily, waits for purge, then restores your real date. Sideloaded apps stay safe. Can free tens of GB.")) {
-                    if !purgeRunning {
+                Section(header: HeaderLabel(text: "Purge System Data", icon: "flame"), footer: Text("Triggers iOS maintenanced to purge System Data caches by changing the date. Follow each step — the app will count down the wait times for you. Can free tens of GB without a restore.")) {
+                    if purgeStep == 0 {
                         Button {
-                            startPurge()
+                            purgeStep = 1
+                            purgeRunning = true
+                            purgeStatus = nil
                         } label: {
                             Label("Start System Data Purge", systemImage: "flame.fill")
                         }
-                        .disabled(!mgr.dsready)
-                    }
-
-                    if !mgr.dsready && !purgeRunning {
-                        Text("Requires kernel R/W. Run the exploit first.")
-                            .font(.caption)
-                            .foregroundColor(.red)
                     }
 
                     if purgeRunning || purgeStep > 0 {
-                        VStack(alignment: .leading, spacing: 8) {
-                            purgeStepRow(1, "Saving real date & enabling Airplane Mode...", done: purgeStep > 1)
-                            purgeStepRow(2, "Setting date +1 year...", done: purgeStep > 2)
-                            purgeStepRow(3, purgeCountdown > 0 && purgeStep == 3 ? "Waiting \(purgeCountdown)s for maintenanced..." : "Waiting 65s for maintenanced...", done: purgeStep > 3)
-                            purgeStepRow(4, "Setting date +3 months...", done: purgeStep > 4)
-                            purgeStepRow(5, purgeCountdown > 0 && purgeStep == 5 ? "Waiting \(purgeCountdown)s for second pass..." : "Waiting 65s for second pass...", done: purgeStep > 5)
-                            purgeStepRow(6, "Restoring real date...", done: purgeStep > 6)
-                            purgeStepRow(7, "Done!", done: purgeStep > 7)
+                        VStack(alignment: .leading, spacing: 10) {
+                            purgeStepRow(1, "Go to Settings → iMessage → Message History → set to 'Keep Forever'", done: purgeStep > 1)
+                            if purgeStep == 1 {
+                                Button("Done — messages are safe") { purgeStep = 2 }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
+
+                            purgeStepRow(2, "Turn ON Airplane Mode, turn OFF Bluetooth & Wi-Fi", done: purgeStep > 2)
+                            if purgeStep == 2 {
+                                Button("Done — airplane mode is on") { purgeStep = 3 }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
+
+                            purgeStepRow(3, "Go to Settings → General → Date & Time → turn OFF 'Set Automatically' → set date 1 YEAR ahead", done: purgeStep > 3)
+                            if purgeStep == 3 {
+                                Button("Done — date is +1 year") {
+                                    purgeStep = 4
+                                    purgeCountdown = 65
+                                    purgeStatus = "Keep the screen ON! Don't lock or switch apps."
+                                    startCountdown { purgeStep = 5 }
+                                }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
+
+                            purgeStepRow(4, purgeCountdown > 0 && purgeStep == 4 ? "Waiting \(purgeCountdown)s — keep screen on..." : "Wait 65s for maintenanced...", done: purgeStep > 4)
+
+                            purgeStepRow(5, "Now set the date to 3 MONTHS from today's real date (go back ~9 months from current)", done: purgeStep > 5)
+                            if purgeStep == 5 {
+                                Button("Done — date is +3 months") {
+                                    purgeStep = 6
+                                    purgeCountdown = 65
+                                    purgeStatus = "Keep the screen ON! Second maintenanced pass."
+                                    startCountdown { purgeStep = 7 }
+                                }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
+
+                            purgeStepRow(6, purgeCountdown > 0 && purgeStep == 6 ? "Waiting \(purgeCountdown)s — second pass..." : "Wait 65s for second pass...", done: purgeStep > 6)
+
+                            purgeStepRow(7, "Set date back to Automatic (Settings → Date & Time → Set Automatically ON)", done: purgeStep > 7)
+                            if purgeStep == 7 {
+                                Button("Done — date is automatic") { purgeStep = 8 }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
+
+                            purgeStepRow(8, "Turn OFF Airplane Mode", done: purgeStep > 8)
+                            if purgeStep == 8 {
+                                Button("Done — all finished!") {
+                                    purgeStep = 9
+                                    purgeRunning = false
+                                    purgeStatus = "System Data purge complete! Check Settings → General → iPhone Storage."
+                                }
+                                    .font(.footnote).buttonStyle(.bordered)
+                            }
                         }
                         .font(.footnote)
                         .padding(.vertical, 4)
@@ -341,13 +382,23 @@ struct SettingsView: View {
                     if let purgeStatus {
                         Text(purgeStatus)
                             .font(.footnote)
-                            .foregroundColor(purgeStep > 7 ? .green : .secondary)
+                            .foregroundColor(purgeStep > 8 ? .green : .orange)
                     }
 
                     if purgeRunning {
-                        Button("Cancel & Restore Date", role: .destructive) {
+                        Button("Cancel Purge", role: .destructive) {
                             cancelPurge()
                         }
+                    }
+
+                    if purgeStep > 8 {
+                        Button {
+                            purgeStep = 0
+                            purgeStatus = nil
+                        } label: {
+                            Label("Reset", systemImage: "arrow.counterclockwise")
+                        }
+                        .font(.footnote)
                     }
                 }
 
@@ -727,78 +778,8 @@ struct SettingsView: View {
         purgeTimer = nil
         purgeRunning = false
         purgeCountdown = 0
-        datepurge_restore_real_time()
-        purgeStatus = "Cancelled. Date restored."
         purgeStep = 0
-    }
-
-    private func startPurge() {
-        purgeRunning = true
-        purgeStep = 1
-        purgeStatus = "DO NOT lock your phone or open other apps!"
-        purgeCountdown = 0
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            datepurge_save_real_time()
-
-            DispatchQueue.main.async {
-                purgeStep = 2
-                purgeStatus = "Setting date +1 year..."
-            }
-
-            let ok1 = datepurge_set_forward_years(1)
-
-            DispatchQueue.main.async {
-                if !ok1 {
-                    purgeStatus = "Failed to set date. Is the exploit still active?"
-                    purgeRunning = false
-                    purgeStep = 0
-                    return
-                }
-                purgeStep = 3
-                purgeCountdown = 65
-                purgeStatus = "DO NOT lock your phone! Waiting for maintenanced..."
-                startCountdown {
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        DispatchQueue.main.async {
-                            purgeStep = 4
-                            purgeStatus = "Setting date +3 months..."
-                        }
-                        let ok2 = datepurge_set_forward_months(3)
-                        DispatchQueue.main.async {
-                            if !ok2 {
-                                purgeStatus = "Failed second date set. Restoring..."
-                                datepurge_restore_real_time()
-                                purgeRunning = false
-                                purgeStep = 0
-                                return
-                            }
-                            purgeStep = 5
-                            purgeCountdown = 65
-                            purgeStatus = "DO NOT lock your phone! Second maintenanced pass..."
-                            startCountdown {
-                                DispatchQueue.global(qos: .userInitiated).async {
-                                    DispatchQueue.main.async {
-                                        purgeStep = 6
-                                        purgeStatus = "Restoring your real date..."
-                                    }
-                                    let ok3 = datepurge_restore_real_time()
-                                    DispatchQueue.main.async {
-                                        purgeStep = 8
-                                        purgeRunning = false
-                                        if ok3 {
-                                            purgeStatus = "Done! System Data should be much lower. Check Settings > General > iPhone Storage. Turn off Airplane Mode."
-                                        } else {
-                                            purgeStatus = "Purge done but date restore failed. Go to Settings > General > Date & Time > Set Automatically."
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        purgeStatus = "Cancelled. Set your date back to Automatic if you changed it."
     }
 
     private func startCountdown(completion: @escaping () -> Void) {
