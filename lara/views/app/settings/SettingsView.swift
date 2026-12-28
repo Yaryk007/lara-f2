@@ -302,7 +302,7 @@ struct SettingsView: View {
                 }
                 #endif
 
-                Section(header: HeaderLabel(text: "Reset", icon: "trash.circle")) {
+                Section(header: HeaderLabel(text: "Reset", icon: "trash.circle"), footer: Text("Searches all locations where lara stores data (sandbox and system paths) and deletes everything. Use this instead of resetting your phone.")) {
                     Button(role: .destructive) {
                         guard !nuking else { return }
                         showNukeConfirm = true
@@ -327,8 +327,6 @@ struct SettingsView: View {
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
-                } footer: {
-                    Text("Searches all locations where lara stores data (sandbox and system paths) and deletes everything. Use this instead of resetting your phone.")
                 }
             }
             .navigationTitle("Settings")
