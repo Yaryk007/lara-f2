@@ -12,6 +12,7 @@ import Foundation
 enum AnimationTweaksCatalog {
     static let groups: [String] = [
         "Speed",
+        "Parallel Animations",
         "Motion",
         "System Animations",
     ]
@@ -39,6 +40,44 @@ enum AnimationTweaksCatalog {
                 unit: ""
             ),
             note: "Enables UIKit/UIPreferences automatically. Reboot required."
+        ),
+
+        // MARK: Parallel Animations
+        PreferenceTweak(
+            group: "Parallel Animations",
+            key: "SBAllowConcurrentAnimations",
+            mirrors: [.springboard],
+            title: "Allow concurrent SpringBoard animations",
+            detail: "Lets SpringBoard run multiple animations at the same time instead of queuing them sequentially. App open/close, folder open, and icon rearrange animations can overlap."
+        ),
+        PreferenceTweak(
+            group: "Parallel Animations",
+            key: "SBParallelIconZoomAnimations",
+            mirrors: [.springboard],
+            title: "Parallel icon zoom animations",
+            detail: "Runs app launch and close icon zoom animations in parallel with other transitions instead of waiting for each to finish."
+        ),
+        PreferenceTweak(
+            group: "Parallel Animations",
+            key: "SBConcurrentFolderAnimations",
+            mirrors: [.springboard],
+            title: "Concurrent folder open/close",
+            detail: "Allows folder open and close animations to run concurrently with other Home Screen animations."
+        ),
+        PreferenceTweak(
+            group: "Parallel Animations",
+            key: "SBOverlappingTransitionAnimations",
+            mirrors: [.springboard],
+            title: "Overlapping transition animations",
+            detail: "Enables overlapping app-to-app and app-to-home transition animations for a snappier feel."
+        ),
+        PreferenceTweak(
+            group: "Parallel Animations",
+            key: "CADisableAnimationCoalescing",
+            domain: .coreAnimation,
+            title: "Disable Core Animation coalescing",
+            detail: "Prevents Core Animation from batching and serializing animations. Each animation runs independently, allowing true parallel rendering.",
+            note: "May increase GPU usage. Respring required."
         ),
 
         // MARK: Motion
