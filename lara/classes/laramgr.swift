@@ -110,7 +110,7 @@ final class laramgr: ObservableObject {
     
     var sbProc: RemoteCall?
     var ytProc: RemoteCall?
-    private let cleanupQueue = DispatchQueue(label: "com.roooot.lara.cleanup")
+    private let cleanupQueue = DispatchQueue(label: "com.revealer.terminus.cleanup")
     var lifecycleGeneration: UInt64 = 0
     var lifecycleTeardownInFlight = false
     var sceneIsActive = false
