@@ -483,7 +483,7 @@ struct SettingsView: View {
             nuke("/private/var/mobile/Library/Logs", label: "Mobile Logs")
             nuke("/private/var/logs", label: "System Logs")
 
-            // 10. Mobile Caches (passcode styles, etc.)
+            // 10. Mobile Caches
             nuke("/private/var/mobile/Library/Caches", label: "Mobile Caches")
 
             // 11. Feature flags written by lara
@@ -522,6 +522,120 @@ struct SettingsView: View {
             // 17. OS analytics & diagnostics
             nuke("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.osanalytics/Library/Logs", label: "OS Analytics")
             nuke("/private/var/mobile/Library/Logs/DiagnosticReports", label: "Diagnostic Reports")
+
+            // 18. SplashBoard snapshots (app screenshots, can be GB)
+            nuke("/var/mobile/Library/SplashBoard/Snapshots", label: "SplashBoard Snapshots")
+
+            // 19. Saved Application State
+            nuke("/var/mobile/Library/Saved Application State", label: "Saved App State")
+
+            // 20. /var/tmp (exploit staging area)
+            nuke("/var/tmp", label: "/var/tmp")
+            nuke("/private/var/tmp", label: "/private/var/tmp")
+
+            // 21. Root caches
+            nuke("/var/root/Library/Caches", label: "Root Caches")
+
+            // 22. Mobile WebKit data
+            nuke("/var/mobile/Library/WebKit", label: "WebKit data")
+
+            // 23. Mobile cookies
+            nuke("/var/mobile/Library/Cookies", label: "Cookies")
+
+            // 24. Mobile Application Support containers
+            nuke("/var/mobile/Library/Application Support/Containers", label: "App Support Containers")
+
+            // 25. User configuration profiles
+            nuke("/var/mobile/Library/UserConfigurationProfiles/PublicInfo", label: "Config Profiles")
+
+            // 26. Mobile Media jailbreak residue
+            for name in ["Cydia", "CatScript", "TouchSprite", ".Trash", "spirit",
+                         "install", "p0laris", "Divise", "AppRank", "KDTScript"] {
+                let p = "/var/mobile/Media/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+
+            // 27. Mobile Library jailbreak residue
+            for name in ["Sileo", "Filza", "Flex3", "SBSettings", "RootHide",
+                         "iCleaner", "Terminal", "varClean", "ADManager"] {
+                let p = "/var/mobile/Library/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+
+            // 28. Jailbreak breadcrumbs at /var/mobile
+            for name in ["log.txt", ".ekenablelogging", ".eksafemode",
+                         ".serotonin_hidetext", ".TrollApps", "Serotonin.jp2"] {
+                let p = "/var/mobile/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+
+            // 29. /var jailbreak residue
+            for name in ["stash", "alternatives", "ap", "apt", "bin", "bzip2",
+                         "cache", "dpkg", "etc", "gzip", "local", "lib", "Lib",
+                         "libexec", "LIY", "Liy", "newuser", "profile", "sbin",
+                         "sh", "share", "ssh", "sudo_logsrvd.conf", "suid_profile",
+                         "sy", "usr", "zlogin", "zlogout", "zprofile", "zshenv",
+                         "zshrc", "master.passwd", ".keep_symlinks"] {
+                let p = "/var/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+            freedDesc.append("JB residue")
+
+            // 30. MobileIdentityData
+            nuke("/private/var/db/MobileIdentityData/Rejections.plist", label: "MobileIdentity Rejections")
+            nuke("/private/var/db/MobileIdentityData/AuthListBannedUpps.plist", label: "MobileIdentity Banned")
+            nuke("/private/var/db/MobileIdentityData/AuthListBannedCdHashes.plist", label: "MobileIdentity CdHashes")
+
+            // 31. FrontBoard application state DB
+            nuke("/var/mobile/Library/FrontBoard/applicationState.db", label: "FrontBoard DB")
+            nuke("/var/mobile/Library/FrontBoard/applicationState.db-wal", label: "FrontBoard WAL")
+            nuke("/var/mobile/Library/FrontBoard/applicationState.db-shm", label: "FrontBoard SHM")
+
+            // 32. Lara-written preferences
+            for name in ["com.apple.ScreenTimeAgent.plist",
+                         "com.apple.softwareupdateservicesd.plist",
+                         "com.apple.MobileSoftwareUpdate.plist",
+                         "com.ryannair05.cylinder.plist",
+                         "com.apple.NanoRegistry.plist",
+                         "com.apple.nanoregistryd.plist",
+                         "com.apple.springboard.plist",
+                         ".GlobalPreferences.plist"] {
+                let p = "/private/var/mobile/Library/Preferences/" + name
+                if fm.fileExists(atPath: p) {
+                    do { try fm.removeItem(atPath: p); deleted += 1 } catch { failed += 1 }
+                }
+            }
+
+            // 33. Find OUR app container by bundle ID and nuke it entirely
+            let bundleID = Bundle.main.bundleIdentifier ?? "com.revealer.terminus"
+            let dataFolder = "/private/var/mobile/Containers/Data/Application"
+            if let containers = try? fm.contentsOfDirectory(atPath: dataFolder) {
+                for uuid in containers {
+                    let metaPlist = dataFolder + "/" + uuid + "/.com.apple.mobile_container_manager.metadata.plist"
+                    if let data = NSDictionary(contentsOfFile: metaPlist),
+                       let bid = data["MCMMetadataIdentifier"] as? String,
+                       bid == bundleID {
+                        let containerPath = dataFolder + "/" + uuid
+                        nuke(containerPath, label: "App Container (\(uuid.prefix(8)))")
+                    }
+                }
+            }
+
+            // 34. Shared system group containers used by lara
+            let sharedBase = "/private/var/containers/Shared/SystemGroup"
+            for group in ["systemgroup.com.apple.mobilegestaltcache",
+                          "systemgroup.com.apple.osanalytics",
+                          "systemgroup.com.apple.configurationprofiles"] {
+                nuke(sharedBase + "/" + group, label: "Shared: \(group.components(separatedBy: ".").last ?? group)")
+            }
 
             DispatchQueue.main.async {
                 mgr.hasOffsets = false
