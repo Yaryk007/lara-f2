@@ -41,6 +41,9 @@ struct SettingsView: View {
     @State private var showkcachetips: Bool = false
     @State private var stashingKRWNow: Bool = false
     @State private var refreshingProfile: Bool = false
+    @State private var nuking: Bool = false
+    @State private var showNukeConfirm: Bool = false
+    @State private var nukeStatus: String?
     
     @AppStorage("logsdisplaymode") private var selectedlogdisplaymode: logsdisplaymode = .toolbar
     @AppStorage("loggerNoBS") private var loggerNoBS: Bool = true
@@ -298,6 +301,35 @@ struct SettingsView: View {
                     Toggle("Allow >10 dock icons", isOn: $rcDockUnlimited)
                 }
                 #endif
+
+                Section(header: HeaderLabel(text: "Reset", icon: "trash.circle")) {
+                    Button(role: .destructive) {
+                        guard !nuking else { return }
+                        showNukeConfirm = true
+                    } label: {
+                        HStack {
+                            Label("Delete All System Data", systemImage: "xmark.bin.fill")
+                            Spacer()
+                            if nuking { ProgressView() }
+                        }
+                    }
+                    .disabled(nuking)
+                    .alert("Delete ALL lara data?", isPresented: $showNukeConfirm) {
+                        Button("Cancel", role: .cancel) {}
+                        Button("Delete Everything", role: .destructive) {
+                            nukeAllData()
+                        }
+                    } message: {
+                        Text("This will delete all data lara has stored: kernelcache, offset profiles, icon themes, recipes, logs, preferences, and cached data. The app will behave as if freshly installed. This cannot be undone.")
+                    }
+                    if let nukeStatus {
+                        Text(nukeStatus)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                } footer: {
+                    Text("Searches all locations where lara stores data (sandbox and system paths) and deletes everything. Use this instead of resetting your phone.")
+                }
             }
             .navigationTitle("Settings")
             .fileImporter(isPresented: $showkcacheimport, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
@@ -374,5 +406,85 @@ struct SettingsView: View {
         
         mgr.logmsg("Kernelcache data cleared")
         mgr.hasOffsets = false
+    }
+
+    private func nukeAllData() {
+        nuking = true
+        nukeStatus = "Scanning for data..."
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            var deleted = 0
+            var failed = 0
+            var freedDesc: [String] = []
+
+            func nuke(_ path: String, label: String) {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return }
+                do {
+                    if isDir.boolValue {
+                        let children = (try? fm.contentsOfDirectory(atPath: path)) ?? []
+                        for child in children {
+                            try fm.removeItem(atPath: path + "/" + child)
+                            deleted += 1
+                        }
+                    } else {
+                        try fm.removeItem(atPath: path)
+                        deleted += 1
+                    }
+                    freedDesc.append(label)
+                } catch {
+                    failed += 1
+                }
+            }
+
+            // 1. App sandbox: Documents
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                nuke(docs.path, label: "Documents")
+            }
+
+            // 2. App sandbox: Library/Caches
+            if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                nuke(caches.path, label: "Caches")
+            }
+
+            // 3. App sandbox: Library/Application Support (LaraRecipes etc.)
+            if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                nuke(appSupport.path, label: "App Support")
+            }
+
+            // 4. App sandbox: tmp
+            let tmp = NSTemporaryDirectory()
+            nuke(tmp, label: "tmp")
+
+            // 5. System path: lara icon theme storage (requires sbx escape)
+            nuke("/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes (system)")
+            nuke("/private/var/mobile/.DO-NOT-DELETE-lara", label: "Icon Themes (system)")
+
+            // 6. Offset profiles cache
+            if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                let profilesCache = caches.appendingPathComponent("offsets_profiles").path
+                nuke(profilesCache, label: "Offset profiles")
+            }
+
+            // 7. UserDefaults — wipe all keys for this app
+            if let bundleID = Bundle.main.bundleIdentifier {
+                UserDefaults.standard.removePersistentDomain(forName: bundleID)
+                UserDefaults.standard.synchronize()
+                freedDesc.append("Preferences")
+            }
+
+            DispatchQueue.main.async {
+                mgr.hasOffsets = false
+                nuking = false
+                if freedDesc.isEmpty && deleted == 0 {
+                    nukeStatus = "No data found to delete."
+                } else {
+                    let areas = freedDesc.joined(separator: ", ")
+                    nukeStatus = "Deleted \(deleted) item(s) from: \(areas)." + (failed > 0 ? " \(failed) failed." : "")
+                }
+                mgr.logmsg("(nuke) \(nukeStatus ?? "")")
+            }
+        }
     }
 }
