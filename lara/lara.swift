@@ -31,12 +31,18 @@ struct lara: App {
         #if DEBUG
         weonadebugbuild_pjbweouttahereexclamationmark = true
         #endif
-        
+
+        // Cap URLSession shared cache to 4 MB disk / 2 MB memory so it doesn't pile up
+        URLCache.shared = URLCache(memoryCapacity: 2 * 1024 * 1024,
+                                   diskCapacity: 4 * 1024 * 1024)
+        // Prune stale caches from previous sessions on launch
+        Self.pruneAppCaches()
+
         // fix file picker
         let fixMethod = class_getInstanceMethod(UIDocumentPickerViewController.self, #selector(UIDocumentPickerViewController.fix_init(forOpeningContentTypes:asCopy:)))!
         let origMethod = class_getInstanceMethod(UIDocumentPickerViewController.self, #selector(UIDocumentPickerViewController.init(forOpeningContentTypes:asCopy:)))!
         method_exchangeImplementations(origMethod, fixMethod)
-        
+
         if keepalive {
             toggleka()
         }
@@ -569,6 +575,9 @@ struct lara: App {
             print("[lifecycle] scene background")
             fflush(stdout)
             handlebg("background")
+            // Flush URL + image caches when backgrounding to prevent storage bloat
+            URLCache.shared.removeAllCachedResponses()
+            Self.pruneAppCaches()
             if !CommandLine.arguments.contains("-lifetest") && !CommandLine.arguments.contains("-sysinit") && !CommandLine.arguments.contains("-sigtermtest") { globallogger.stopcapture() }
 
         case .active:
@@ -583,6 +592,48 @@ struct lara: App {
         }
     }
     
+    /// Prune caches that pile up in iOS "System Data".
+    /// URLSession disk cache, JSCore compilation cache, downloaded assets,
+    /// and tmp leftovers. Runs every time the app backgrounds.
+    private static func pruneAppCaches() {
+        let fm = FileManager.default
+        guard let cacheDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let tmpDir = fm.temporaryDirectory
+        var freed: UInt64 = 0
+
+        func nukeContents(of dir: URL, except keep: Set<String> = []) {
+            guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return }
+            for item in items {
+                if keep.contains(item.lastPathComponent) { continue }
+                let size = (try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                if (try? fm.removeItem(at: item)) != nil {
+                    freed += UInt64(size)
+                }
+            }
+        }
+
+        // 1. App Library/Caches — the main System Data contributor
+        //    Keep offsets_profiles (small, needed at startup)
+        nukeContents(of: cacheDir, except: ["offsets_profiles"])
+
+        // 2. nsurlsessiond subfolder (URLSession disk cache, biggest offender)
+        let nsurlsd = cacheDir.appendingPathComponent("com.apple.nsurlsessiond")
+        nukeContents(of: nsurlsd)
+
+        // 3. tmp directory
+        nukeContents(of: tmpDir)
+
+        // 4. Snapshots (iOS takes these on background, they add up)
+        if let libDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            let snapshots = libDir.appendingPathComponent("SplashBoard/Snapshots")
+            nukeContents(of: snapshots)
+        }
+
+        let mb = Double(freed) / 1_048_576
+        print("[cache] pruned \(String(format: "%.1f", mb)) MB from Caches/tmp/Snapshots")
+        fflush(stdout)
+    }
+
     private func handlebg(_ reason: String) {
         print("[lifecycle] handlebg start reason=\(reason) dsrunning=\(mgr.dsrunning) dsready=\(mgr.dsready) rcready=\(mgr.rcready) inFlight=\(mgr.lifecycleTeardownInFlight)")
         fflush(stdout)
