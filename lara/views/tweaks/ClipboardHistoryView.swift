@@ -96,7 +96,6 @@ private struct ClipboardItemRow: View {
                 Image(systemName: isCopied ? "checkmark.circle.fill" : "doc.on.doc")
                     .font(.body)
                     .foregroundStyle(isCopied ? .green : .accentColor)
-                    .contentTransition(.symbolEffect(.replace))
             }
             .padding(.vertical, 4)
         }
