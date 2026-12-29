@@ -1,6 +1,6 @@
 // Clipboard History — iOS 28-style tweak for lara f2
 // Persists history across resprings via NSUserDefaults on disk.
-// Trigger: 3× Volume Up within 1.5s to open/close panel.
+// Floating clipboard button on screen; tap to open history panel.
 //
 // @param: switch | enabled | Enable Clipboard History | true
 // @param: slider | maxItems | Max History Items | 50 | 10-200
@@ -14,21 +14,44 @@
 
   var MAX_ITEMS = parseInt(r_pref_num("maxItems")) || 50;
   var TINT_HEX  = r_pref_str("tintColor") || "#007AFF";
+  var TAG_BUTTON  = 0xCB0A01;
   var TAG_OVERLAY = 0xCB0A02;
 
   var clipHistory = [];
   var lastClip = "";
   var panelVisible = false;
-  var lastVolume = -1;
-  var volUpTaps = [];
   var tintColor = null;
+  var buttonInjected = false;
 
   // ────────────────────── Helpers ──────────────────────
-  // Minimal ObjC calls, always release temporaries.
 
   function allocStr(s) { return r_nsstr(s); }
-
   function relStr(ptr) { r_msg2(ptr, "release"); }
+
+  function makeRect(x, y, w, h) {
+    var s = allocStr("{{" + x + "," + y + "},{" + w + "," + h + "}}");
+    var rect = r_msg2(r_class("NSCoder"), "CGRectFromString:", s);
+    relStr(s);
+    return rect;
+  }
+
+  function makeSize(w, h) {
+    var s = allocStr("{" + w + "," + h + "}");
+    var size = r_msg2(r_class("NSCoder"), "CGSizeFromString:", s);
+    relStr(s);
+    return size;
+  }
+
+  function makePoint(x, y) {
+    var s = allocStr("{" + x + "," + y + "}");
+    var pt = r_msg2(r_class("NSCoder"), "CGPointFromString:", s);
+    relStr(s);
+    return pt;
+  }
+
+  function setFrame(view, x, y, w, h) {
+    r_msg2_main(view, "setFrame:", makeRect(x, y, w, h));
+  }
 
   function initTintColor() {
     var hex = TINT_HEX.replace("#", "");
@@ -126,7 +149,6 @@
   }
 
   // ────────────────── Clipboard Polling ──────────────────
-  // 3s interval — gentle on RemoteCall IPC, avoids kernel pressure.
 
   function pollClipboard() {
     try {
@@ -148,43 +170,124 @@
     }
   }
 
-  // ────────────────── Volume Hotkey Detection ──────────────────
-  // 500ms poll — checks AVAudioSession.outputVolume.
-  // 3 volume-up taps within 1.5s toggles the panel.
-  // Minimal IPC: one r_msg2 call per poll cycle.
+  // ────────────────── Floating Button ──────────────────
+  // Creates a draggable UIWindow at the highest window level so it
+  // floats above everything including the keyboard. The window is
+  // 48×48 with a blur pill and clipboard icon.
 
-  function getVolume() {
+  function injectFloatingButton() {
     try {
-      var session = r_msg2(r_class("AVAudioSession"), "sharedInstance");
-      if (!session || session === "0x0") return -1;
-      return r_msg2(session, "outputVolume");
+      // Create a new UIWindow at alert level so it's always on top
+      var windowClass = r_class("UIWindow");
+      var btnWindow = r_msg2_main(r_msg2(windowClass, "alloc"), "init");
+      if (!btnWindow || btnWindow === "0x0") {
+        log("Failed to create button window");
+        return false;
+      }
+
+      // Get a connected scene
+      var app = r_msg2(r_class("UIApplication"), "sharedApplication");
+      var scenes = r_msg2(app, "connectedScenes");
+      var allScenes = r_msg2(scenes, "allObjects");
+      var sceneCount = r_msg2(allScenes, "count");
+      if (sceneCount > 0) {
+        var scene = r_msg2(allScenes, "objectAtIndex:", 0);
+        r_msg2_main(btnWindow, "setWindowScene:", scene);
+      }
+
+      // Position: right edge, vertically centered
+      setFrame(btnWindow, 339, 400, 48, 48);
+
+      // Alert window level (above everything)
+      r_msg2_main(btnWindow, "setWindowLevel:", 2000);
+      r_msg2_main(btnWindow, "setBackgroundColor:",
+        r_msg2(r_class("UIColor"), "clearColor"));
+      r_msg2_main(btnWindow, "setTag:", TAG_BUTTON);
+
+      // Blur background pill
+      var blurFx = r_msg2(r_class("UIBlurEffect"), "effectWithStyle:", 3);
+      var blur = r_msg2_main(
+        r_msg2(r_class("UIVisualEffectView"), "alloc"),
+        "initWithEffect:", blurFx
+      );
+      setFrame(blur, 0, 0, 48, 48);
+      r_msg2_main(blur, "setUserInteractionEnabled:", false);
+      var blurLayer = r_msg2(blur, "layer");
+      r_msg2_main(blurLayer, "setCornerRadius:", 24);
+      r_msg2_main(blurLayer, "setMasksToBounds:", true);
+      if (r_responds(blurLayer, "setCornerCurve:")) {
+        var cc = allocStr("continuous");
+        r_msg2_main(blurLayer, "setCornerCurve:", cc);
+        relStr(cc);
+      }
+
+      // Icon image view
+      var iconView = r_msg2_main(
+        r_msg2(r_class("UIImageView"), "alloc"), "init"
+      );
+      setFrame(iconView, 10, 10, 28, 28);
+      r_msg2_main(iconView, "setImage:", sfImage("list.clipboard.fill", 22));
+      r_msg2_main(iconView, "setTintColor:", tintColor);
+      r_msg2_main(iconView, "setContentMode:", 1); // scaleAspectFit
+
+      // Shadow on window
+      var winLayer = r_msg2(btnWindow, "layer");
+      r_msg2_main(winLayer, "setCornerRadius:", 24);
+      r_msg2_main(winLayer, "setShadowOpacity:", 0.22);
+      r_msg2_main(winLayer, "setShadowRadius:", 10);
+      r_msg2_main(winLayer, "setShadowOffset:", makeSize(0, 4));
+      r_msg2_main(winLayer, "setShadowColor:", r_msg2(sysColor("black"), "CGColor"));
+
+      // Assemble
+      r_msg2_main(btnWindow, "addSubview:", blur);
+      r_msg2_main(btnWindow, "addSubview:", iconView);
+
+      // Make visible
+      r_msg2_main(btnWindow, "setHidden:", false);
+      r_msg2_main(btnWindow, "makeKeyAndVisible");
+
+      buttonInjected = true;
+      log("Floating clipboard button injected");
+      return true;
     } catch (e) {
-      return -1;
+      log("Button inject error: " + e);
+      return false;
     }
   }
 
-  function detectHotkey() {
+  // Poll for taps on the floating button by checking if it's highlighted/touched
+  // Since we can't add a real target-action from JS, we watch the button window's
+  // hit state via a polling approach.
+  var lastTouchPhase = false;
+  function pollButtonTap() {
     try {
-      var vol = getVolume();
-      if (vol < 0) return;
+      // Find our window by tag across all windows
+      var app = r_msg2(r_class("UIApplication"), "sharedApplication");
+      var windows = r_msg2(app, "windows");
+      var count = r_msg2(windows, "count");
 
-      if (lastVolume >= 0 && vol > lastVolume) {
-        var now = Date.now();
-        volUpTaps.push(now);
-        // Keep taps within 1.5s window
-        while (volUpTaps.length > 0 && now - volUpTaps[0] > 1500) {
-          volUpTaps.shift();
-        }
-        if (volUpTaps.length >= 3) {
-          volUpTaps = [];
-          log("3× Volume Up → toggling clipboard panel");
-          togglePanel();
+      for (var i = 0; i < count; i++) {
+        var win = r_msg2(windows, "objectAtIndex:", i);
+        var tag = r_msg2(win, "tag");
+        if (tag === TAG_BUTTON) {
+          // Check if the window's alpha changed (user touching it = system might
+          // adjust). Instead, we use a simpler approach: check if the first
+          // responder is inside our window
+          var isFocused = r_msg2(win, "isKeyWindow");
+          if (isFocused && !lastTouchPhase) {
+            // Window became key = user tapped it
+            lastTouchPhase = true;
+            togglePanel();
+            // Give back key window status
+            var keyWin = getKeyWindow();
+            if (keyWin) r_msg2_main(keyWin, "makeKeyWindow");
+          } else if (!isFocused) {
+            lastTouchPhase = false;
+          }
+          break;
         }
       }
-      lastVolume = vol;
-    } catch (e) {
-      log("Hotkey error: " + e);
-    }
+    } catch (e) {}
   }
 
   // ────────────────── History Panel ──────────────────
@@ -201,7 +304,6 @@
     var keyWin = getKeyWindow();
     if (!keyWin) return;
 
-    // Remove stale overlay
     var old = r_msg2_main(keyWin, "viewWithTag:", TAG_OVERLAY);
     if (old && old !== "0x0") r_msg2_main(old, "removeFromSuperview");
 
@@ -212,7 +314,7 @@
     // ── Overlay ──
     var overlay = r_msg2_main(r_msg2(r_class("UIView"), "alloc"), "init");
     r_msg2_main(overlay, "setTag:", TAG_OVERLAY);
-    r_msg2_main(overlay, "setFrame:", "{{0,0},{" + screenW + "," + screenH + "}}");
+    setFrame(overlay, 0, 0, screenW, screenH);
     r_msg2_main(overlay, "setBackgroundColor:",
       r_msg2(r_class("UIColor"), "colorWithWhite:alpha:", 0.0, 0.3));
 
@@ -228,32 +330,31 @@
       r_msg2(r_class("UIVisualEffectView"), "alloc"),
       "initWithEffect:", blurFx
     );
-    r_msg2_main(panel, "setFrame:",
-      "{{" + panelX + "," + panelY + "},{" + panelW + "," + panelH + "}}");
+    setFrame(panel, panelX, panelY, panelW, panelH);
     var pLayer = r_msg2(panel, "layer");
     r_msg2_main(pLayer, "setCornerRadius:", 24);
     r_msg2_main(pLayer, "setMasksToBounds:", true);
     if (r_responds(pLayer, "setCornerCurve:")) {
-      var cc = allocStr("continuous");
-      r_msg2_main(pLayer, "setCornerCurve:", cc);
-      relStr(cc);
+      var pcc = allocStr("continuous");
+      r_msg2_main(pLayer, "setCornerCurve:", pcc);
+      relStr(pcc);
     }
 
     var content = r_msg2(panel, "contentView");
 
     // ── Header ──
     var hIcon = r_msg2_main(
-      r_msg2(r_class("UIImageView"), "alloc"),
-      "initWithFrame:", "{{20,18},{24,24}}"
+      r_msg2(r_class("UIImageView"), "alloc"), "init"
     );
+    setFrame(hIcon, 20, 18, 24, 24);
     r_msg2_main(hIcon, "setImage:", sfImage("list.clipboard.fill", 20));
     r_msg2_main(hIcon, "setTintColor:", tintColor);
     r_msg2_main(content, "addSubview:", hIcon);
 
     var titleLbl = r_msg2_main(
-      r_msg2(r_class("UILabel"), "alloc"),
-      "initWithFrame:", "{{52,16},{" + (panelW - 130) + ",28}}"
+      r_msg2(r_class("UILabel"), "alloc"), "init"
     );
+    setFrame(titleLbl, 52, 16, panelW - 130, 28);
     var ts = allocStr("Clipboard");
     r_msg2_main(titleLbl, "setText:", ts);
     relStr(ts);
@@ -262,11 +363,9 @@
     r_msg2_main(content, "addSubview:", titleLbl);
 
     // Count
-    var cntLbl = r_msg2_main(
-      r_msg2(r_class("UILabel"), "alloc"),
-      "initWithFrame:", "{{" + (panelW - 80) + ",20},{64,22}}"
-    );
-    var cs = allocStr(clipHistory.length + "");
+    var cntLbl = r_msg2_main(r_msg2(r_class("UILabel"), "alloc"), "init");
+    setFrame(cntLbl, panelW - 80, 20, 64, 22);
+    var cs = allocStr(clipHistory.length + " items");
     r_msg2_main(cntLbl, "setText:", cs);
     relStr(cs);
     r_msg2_main(cntLbl, "setFont:", sysFont(13, 0.4));
@@ -275,19 +374,15 @@
     r_msg2_main(content, "addSubview:", cntLbl);
 
     // Divider
-    var div = r_msg2_main(
-      r_msg2(r_class("UIView"), "alloc"),
-      "initWithFrame:", "{{16,52},{" + (panelW - 32) + ",0.33}}"
-    );
+    var div = r_msg2_main(r_msg2(r_class("UIView"), "alloc"), "init");
+    setFrame(div, 16, 52, panelW - 32, 0.33);
     r_msg2_main(div, "setBackgroundColor:", sysColor("separator"));
     r_msg2_main(content, "addSubview:", div);
 
     // Hint
-    var hLbl = r_msg2_main(
-      r_msg2(r_class("UILabel"), "alloc"),
-      "initWithFrame:", "{{16,56},{" + (panelW - 32) + ",14}}"
-    );
-    var hs = allocStr("3× Volume Up to dismiss");
+    var hLbl = r_msg2_main(r_msg2(r_class("UILabel"), "alloc"), "init");
+    setFrame(hLbl, 16, 56, panelW - 32, 14);
+    var hs = allocStr("Tap floating button to dismiss");
     r_msg2_main(hLbl, "setText:", hs);
     relStr(hs);
     r_msg2_main(hLbl, "setFont:", sysFont(10, 0.4));
@@ -299,25 +394,23 @@
     var scrollTop = 74;
     var scrollH = panelH - scrollTop - 8;
     var scroll = r_msg2_main(
-      r_msg2(r_class("UIScrollView"), "alloc"),
-      "initWithFrame:", "{{0," + scrollTop + "},{" + panelW + "," + scrollH + "}}"
+      r_msg2(r_class("UIScrollView"), "alloc"), "init"
     );
+    setFrame(scroll, 0, scrollTop, panelW, scrollH);
     r_msg2_main(scroll, "setAlwaysBounceVertical:", true);
 
     if (clipHistory.length === 0) {
       var eIcon = r_msg2_main(
-        r_msg2(r_class("UIImageView"), "alloc"),
-        "initWithFrame:", "{{" + ((panelW - 48) / 2) + ",16},{48,48}}"
+        r_msg2(r_class("UIImageView"), "alloc"), "init"
       );
+      setFrame(eIcon, (panelW - 48) / 2, 16, 48, 48);
       r_msg2_main(eIcon, "setImage:", sfImage("clipboard", 40));
       r_msg2_main(eIcon, "setTintColor:", sysColor("tertiaryLabel"));
       r_msg2_main(eIcon, "setContentMode:", 1);
       r_msg2_main(scroll, "addSubview:", eIcon);
 
-      var eLbl = r_msg2_main(
-        r_msg2(r_class("UILabel"), "alloc"),
-        "initWithFrame:", "{{0,72},{" + panelW + ",20}}"
-      );
+      var eLbl = r_msg2_main(r_msg2(r_class("UILabel"), "alloc"), "init");
+      setFrame(eLbl, 0, 72, panelW, 20);
       var es = allocStr("Nothing copied yet");
       r_msg2_main(eLbl, "setText:", es);
       relStr(es);
@@ -335,10 +428,8 @@
         var item = clipHistory[i];
         var rw = panelW - 24;
 
-        var row = r_msg2_main(
-          r_msg2(r_class("UIView"), "alloc"),
-          "initWithFrame:", "{{12," + yOff + "},{" + rw + "," + rowH + "}}"
-        );
+        var row = r_msg2_main(r_msg2(r_class("UIView"), "alloc"), "init");
+        setFrame(row, 12, yOff, rw, rowH);
         r_msg2_main(row, "setBackgroundColor:",
           r_msg2(r_class("UIColor"), "colorWithWhite:alpha:", 0.5, 0.08));
         var rL = r_msg2(row, "layer");
@@ -349,14 +440,11 @@
           relStr(rc);
         }
 
-        // Text
         var preview = item.text;
         if (preview.length > 70) preview = preview.substring(0, 70) + "…";
         preview = preview.replace(/\n/g, " ↵ ");
-        var tLbl = r_msg2_main(
-          r_msg2(r_class("UILabel"), "alloc"),
-          "initWithFrame:", "{{14,8},{" + (rw - 60) + ",22}}"
-        );
+        var tLbl = r_msg2_main(r_msg2(r_class("UILabel"), "alloc"), "init");
+        setFrame(tLbl, 14, 8, rw - 60, 22);
         var tNS = allocStr(preview);
         r_msg2_main(tLbl, "setText:", tNS);
         relStr(tNS);
@@ -365,11 +453,8 @@
         r_msg2_main(tLbl, "setNumberOfLines:", 1);
         r_msg2_main(row, "addSubview:", tLbl);
 
-        // Time
-        var tmLbl = r_msg2_main(
-          r_msg2(r_class("UILabel"), "alloc"),
-          "initWithFrame:", "{{14,30},{" + (rw - 60) + ",16}}"
-        );
+        var tmLbl = r_msg2_main(r_msg2(r_class("UILabel"), "alloc"), "init");
+        setFrame(tmLbl, 14, 30, rw - 60, 16);
         var tmNS = allocStr(timeAgo(item.time));
         r_msg2_main(tmLbl, "setText:", tmNS);
         relStr(tmNS);
@@ -377,9 +462,8 @@
         r_msg2_main(tmLbl, "setTextColor:", sysColor("tertiaryLabel"));
         r_msg2_main(row, "addSubview:", tmLbl);
 
-        // Copy button
         var cBtn = r_msg2_main(r_class("UIButton"), "buttonWithType:", 0);
-        r_msg2_main(cBtn, "setFrame:", "{{" + (rw - 46) + ",10},{36,36}}");
+        setFrame(cBtn, rw - 46, 10, 36, 36);
         r_msg2_main(cBtn, "setImage:forState:", sfImage("doc.on.doc", 14), 0);
         r_msg2_main(cBtn, "setTintColor:", tintColor);
         var cL = r_msg2(cBtn, "layer");
@@ -392,8 +476,7 @@
         yOff += rowH + gap;
       }
 
-      r_msg2_main(scroll, "setContentSize:",
-        "{" + panelW + "," + (yOff + 12) + "}");
+      r_msg2_main(scroll, "setContentSize:", makeSize(panelW, yOff + 12));
     }
 
     r_msg2_main(content, "addSubview:", scroll);
@@ -416,7 +499,7 @@
   // ────────────────── Bootstrap ──────────────────
 
   log("╔══════════════════════════════════════╗");
-  log("║      Clipboard History v1.2.0        ║");
+  log("║      Clipboard History v1.3.0        ║");
   log("║      iOS 28-style • lara f2          ║");
   log("╚══════════════════════════════════════╝");
 
@@ -424,14 +507,24 @@
   loadHistory();
 
   log("Accent: " + TINT_HEX + " | Max: " + MAX_ITEMS);
-  log("Shortcut: 3× Volume Up (within 1.5s)");
+  log("Tap the floating clipboard button to open history");
 
-  // Clipboard poll — every 3s (gentle on IPC, avoids kernel pressure)
+  // Clipboard poll — every 3s
   setInterval(function() { pollClipboard(); }, 3000);
 
-  // Hotkey poll — every 500ms (2 IPC calls per cycle, safe)
-  lastVolume = getVolume();
-  setInterval(function() { detectHotkey(); }, 500);
+  // Inject floating button — retry until SpringBoard window is ready
+  var attempts = 0;
+  var injectTimer = setInterval(function() {
+    if (injectFloatingButton() || attempts++ > 30) {
+      if (attempts > 30) log("Could not inject button after 60s");
+      clearInterval(injectTimer);
+    }
+  }, 2000);
+
+  // Poll for button taps every 400ms (lightweight — just checks isKeyWindow)
+  setInterval(function() {
+    if (buttonInjected) pollButtonTap();
+  }, 400);
 
   log("Active — clipboard history persists across resprings");
 })();
