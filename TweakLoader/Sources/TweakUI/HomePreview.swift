@@ -159,6 +159,28 @@ struct HomePreview: View {
             .map { "com.apple." + $0 }.filter { state.icons.images[$0] != nil }
     }
 
+    @ViewBuilder
+    private func gridPage(slice: [String], side: CGFloat, position: CGFloat, turn: Double, w: CGFloat, areaHeight: CGFloat) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns),
+                  spacing: compact ? 3 : (expanded ? 22 : 10)) {
+            ForEach(Array(slice.enumerated()), id: \.element) { i, id in
+                if let data = state.icons.images[id] {
+                    AppTile(id: id, data: data, state: state, size: side)
+                        .rotationEffect(.degrees(state.number(.tilt) * (i.isMultiple(of: 2) ? 1 : -1)))
+                        .offset(y: state.number(.gravity) * (0.3 + 0.7 * abs(sin(Double(i) * 2))))
+                }
+            }
+        }
+        .padding(.horizontal, expanded ? 18 : 12)
+        .frame(width: w, height: areaHeight, alignment: expanded ? .top : .center)
+        .offset(y: -state.number(.gravity) * 0.48)
+        .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.46), value: state.number(.gravity))
+        .rotation3DEffect(.degrees(reduceMotion ? 0 : -position * turn), axis: (0, 1, 0), perspective: 0.6)
+        .opacity(max(0, 1 - abs(position)))
+        .offset(x: position * w)
+        .accessibilityHidden(position != 0)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.height < 230
@@ -197,30 +219,13 @@ struct HomePreview: View {
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.leading, 14).padding(.trailing, 6)
                 GeometryReader { area in
-                    let w = max(1, area.size.width)
-                    let drag = reduceMotion ? 0 : max(-1, min(1, translation / w))
-                    let turn = state.number(.rotation) * (state.settings[.reverse] == "true" ? -1 : 1)
+                    let w: CGFloat = max(1, area.size.width)
+                    let dragVal: CGFloat = reduceMotion ? 0 : max(-1, min(1, translation / w))
+                    let turn: Double = state.number(.rotation) * (state.settings[.reverse] == "true" ? -1 : 1)
                     ForEach(max(0, selected - 1)...min(pages - 1, selected + 1), id: \.self) { index in
-                        let position = CGFloat(index - selected) + drag
-                        let slice = Array(ids.dropFirst(index * capacity).prefix(capacity))
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns),
-                                  spacing: compact ? 3 : (expanded ? 22 : 10)) {
-                            ForEach(Array(slice.enumerated()), id: \.element) { i, id in
-                                if let data = state.icons.images[id] {
-                                    AppTile(id: id, data: data, state: state, size: side)
-                                        .rotationEffect(.degrees(state.number(.tilt) * (i.isMultiple(of: 2) ? 1 : -1)))
-                                        .offset(y: state.number(.gravity) * (0.3 + 0.7 * abs(sin(Double(i) * 2))))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, expanded ? 18 : 12)
-                        .frame(width: w, height: area.size.height, alignment: expanded ? .top : .center)
-                        .offset(y: -state.number(.gravity) * 0.48)
-                        .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.46), value: state.number(.gravity))
-                        .rotation3DEffect(.degrees(reduceMotion ? 0 : -position * turn), axis: (0, 1, 0), perspective: 0.6)
-                        .opacity(max(0, 1 - abs(position)))
-                        .offset(x: position * w)
-                        .accessibilityHidden(index != selected)
+                        let position: CGFloat = CGFloat(index - selected) + dragVal
+                        let slice: [String] = Array(ids.dropFirst(index * capacity).prefix(capacity))
+                        gridPage(slice: slice, side: side, position: position, turn: turn, w: w, areaHeight: area.size.height)
                     }
                 }
                 .contentShape(Rectangle())
