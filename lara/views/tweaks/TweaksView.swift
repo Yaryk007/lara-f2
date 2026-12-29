@@ -93,6 +93,10 @@ struct TweaksView: View {
                 .disabled(!mgr.sbxready || !mgr.vfsready)
         }
 
+        Section(header: HeaderLabel(text: "Clipboard", icon: "list.clipboard")) {
+            NavigationLink("Clipboard History", destination: ClipboardHistoryView())
+        }
+
         Section(header: HeaderLabel(text: "System", icon: "gear")) {
             NavigationLink(L("System Tweaks"), destination: SystemTweaksView(mgr: mgr))
                 .disabled(!mgr.sbxready && !mgr.vfsready)
